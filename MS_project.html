@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Monotonic Stack Visualizer</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* ── CSS custom properties ── */
+  :root {
+    --bg:       #0a0c10;
+    --panel:    #111318;
+    --border:   #1e2130;
+    --accent:   #00e5ff;
+    --accent2:  #ff6b6b;
+    --accent3:  #a8ff78;
+    --muted:    #3a3f52;
+    --text:     #e8eaf0;
+    --text-dim: #6b7280;
+    --radius:   10px;
+    --mono:     'JetBrains Mono', monospace;
+    --sans:     'Syne', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    padding: 24px 16px 60px;
+  }
+
+  /* ── Grid noise texture overlay ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      repeating-linear-gradient(0deg,   transparent, transparent 39px, rgba(0,229,255,.025) 39px, rgba(0,229,255,.025) 40px),
+      repeating-linear-gradient(90deg,  transparent, transparent 39px, rgba(0,229,255,.025) 39px, rgba(0,229,255,.025) 40px);
+    pointer-events: none; z-index: 0;
+  }
+
+  .container { max-width: 1100px; margin: 0 auto; position: relative; z-index: 1; }
+
+  /* ── Header ── */
+  header { text-align: center; margin-bottom: 40px; }
+  header .tag {
+    font-family: var(--mono);
+    font-size: 11px; letter-spacing: 3px; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 12px; display: block;
+  }
+  header h1 {
+    font-size: clamp(28px, 5vw, 52px); font-weight: 800; line-height: 1.05;
+    background: linear-gradient(135deg, #fff 30%, var(--accent));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  header p {
+    color: var(--text-dim); font-family: var(--mono); font-size: 13px;
+    margin-top: 10px;
+  }
+
+  /* ── Layout ── */
+  .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } }
+
+  /* ── Panel ── */
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 22px;
+  }
+  .panel-title {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 2px;
+    text-transform: uppercase; color: var(--accent); margin-bottom: 16px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .panel-title::before {
+    content: ''; width: 4px; height: 14px;
+    background: var(--accent); border-radius: 2px; display: inline-block;
+  }
+
+  /* ── Form elements ── */
+  label { font-size: 12px; color: var(--text-dim); font-family: var(--mono); display: block; margin-bottom: 6px; }
+
+  input[type="text"], select {
+    width: 100%; background: #0d0f14; border: 1px solid var(--muted);
+    border-radius: 6px; color: var(--text); font-family: var(--mono);
+    font-size: 14px; padding: 10px 14px; outline: none;
+    transition: border-color .2s;
+  }
+  input[type="text"]:focus, select:focus { border-color: var(--accent); }
+  select option { background: #0d0f14; }
+
+  .form-row { margin-bottom: 16px; }
+
+  /* ── Buttons ── */
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+  button {
+    font-family: var(--mono); font-size: 12px; letter-spacing: 1px;
+    text-transform: uppercase; border: none; border-radius: 6px;
+    padding: 10px 18px; cursor: pointer; transition: all .2s; font-weight: 600;
+  }
+  .btn-primary {
+    background: var(--accent); color: #000;
+  }
+  .btn-primary:hover { filter: brightness(1.15); transform: translateY(-1px); }
+
+  .btn-secondary {
+    background: transparent; color: var(--text-dim);
+    border: 1px solid var(--muted);
+  }
+  .btn-secondary:hover { border-color: var(--text-dim); color: var(--text); }
+
+  .btn-danger {
+    background: transparent; color: var(--accent2);
+    border: 1px solid var(--accent2);
+  }
+  .btn-danger:hover { background: rgba(255,107,107,.1); }
+
+  .btn-success {
+    background: transparent; color: var(--accent3);
+    border: 1px solid var(--accent3);
+  }
+  .btn-success:hover { background: rgba(168,255,120,.1); }
+
+  /* Error / info message */
+  .msg {
+    font-family: var(--mono); font-size: 12px; margin-top: 10px;
+    padding: 8px 12px; border-radius: 6px; display: none;
+  }
+  .msg.error   { background: rgba(255,107,107,.1); color: var(--accent2); border: 1px solid rgba(255,107,107,.3); }
+  .msg.success { background: rgba(168,255,120,.1); color: var(--accent3); border: 1px solid rgba(168,255,120,.3); }
+  .msg.show { display: block; }
+
+  /* ── Array display ── */
+  .array-display {
+    display: flex; flex-wrap: wrap; gap: 8px; min-height: 60px;
+    align-items: flex-end; margin-bottom: 8px;
+  }
+  .arr-cell {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    position: relative;
+  }
+  .arr-idx  { font-family: var(--mono); font-size: 9px; color: var(--text-dim); }
+  .arr-val {
+    width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;
+    border-radius: 6px; border: 2px solid var(--muted);
+    font-family: var(--mono); font-size: 14px; font-weight: 600;
+    transition: all .3s; position: relative; background: #0d0f14;
+  }
+  .arr-val.active   { border-color: var(--accent);  background: rgba(0,229,255,.08); color: var(--accent); }
+  .arr-val.in-stack { border-color: var(--accent2); background: rgba(255,107,107,.08); }
+  .arr-val.resolved { border-color: var(--accent3); background: rgba(168,255,120,.08); color: var(--accent3); }
+
+  /* NGE result badge */
+  .nge-badge {
+    font-family: var(--mono); font-size: 10px; color: var(--accent3);
+    padding: 2px 5px; border-radius: 4px;
+    background: rgba(168,255,120,.1); border: 1px solid rgba(168,255,120,.3);
+    white-space: nowrap;
+  }
+  .nge-badge.none { color: var(--accent2); background: rgba(255,107,107,.1); border-color: rgba(255,107,107,.3); }
+
+  /* ── Stack visualizer ── */
+  .stack-area {
+    display: flex; align-items: flex-end; gap: 6px;
+    min-height: 120px; padding: 12px;
+    background: #0d0f14; border-radius: 8px;
+    border: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .stack-slot {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+  }
+  .stack-pos { font-family: var(--mono); font-size: 9px; color: var(--text-dim); }
+  .stack-block {
+    width: 46px; height: 46px; display: flex; align-items: center; justify-content: center;
+    border-radius: 6px; border: 2px solid var(--accent2);
+    background: rgba(255,107,107,.1); font-family: var(--mono);
+    font-size: 13px; font-weight: 700; color: var(--accent2);
+    animation: popIn .25s cubic-bezier(.34,1.56,.64,1);
+  }
+  @keyframes popIn {
+    from { transform: scale(.6); opacity: 0; }
+    to   { transform: scale(1);  opacity: 1; }
+  }
+  .stack-label { font-family: var(--mono); font-size: 10px; color: var(--text-dim); margin-top: 2px; }
+  .stack-empty { font-family: var(--mono); font-size: 12px; color: var(--muted); margin: auto; }
+
+  /* ── Trace log ── */
+  .trace-log {
+    background: #0d0f14; border-radius: 8px; border: 1px solid var(--border);
+    padding: 12px; font-family: var(--mono); font-size: 12px; line-height: 1.7;
+    max-height: 260px; overflow-y: auto; color: var(--text-dim);
+  }
+  .trace-log .step { margin-bottom: 4px; display: flex; gap: 8px; align-items: baseline; }
+  .step-num  { color: var(--muted); min-width: 26px; flex-shrink: 0; }
+  .step-push { color: var(--accent2); }
+  .step-pop  { color: var(--accent3); }
+  .step-scan { color: var(--accent); }
+  .step-done { color: var(--text-dim); }
+
+  /* ── Results table ── */
+  .result-table {
+    width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 13px;
+  }
+  .result-table th {
+    text-align: left; padding: 8px 12px; background: #0d0f14;
+    color: var(--accent); font-size: 10px; letter-spacing: 2px; text-transform: uppercase;
+    border-bottom: 1px solid var(--border);
+  }
+  .result-table td {
+    padding: 8px 12px; border-bottom: 1px solid #1a1d26;
+    color: var(--text);
+  }
+  .result-table tr:last-child td { border-bottom: none; }
+  .result-table td.val-none { color: var(--accent2); }
+  .result-table td.val-found { color: var(--accent3); }
+
+  /* ── Step controls ── */
+  .step-controls {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px;
+  }
+  .step-counter {
+    font-family: var(--mono); font-size: 12px; color: var(--text-dim);
+    margin-left: auto;
+  }
+
+  /* ── Separator ── */
+  hr { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
+
+  /* ── Wide panels ── */
+  .full-width { grid-column: 1 / -1; }
+
+  /* hidden file input */
+  #fileInput { display: none; }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 3px; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <span class="tag">Algorithm Visualization</span>
+    <h1>Monotonic Stack</h1>
+    <p>Next Greater · Next Smaller · Circular · Custom Rules</p>
+  </header>
+
+  <div class="layout">
+
+    <!-- ── LEFT: Config panel ── -->
+    <div class="panel">
+      <div class="panel-title">Configuration</div>
+
+      <div class="form-row">
+        <label>Array (comma-separated numbers)</label>
+        <input type="text" id="arrayInput" placeholder="e.g. 3, 1, 4, 1, 5, 9, 2, 6" value="3, 1, 4, 1, 5, 9, 2, 6">
+      </div>
+
+      <div class="form-row">
+        <label>Rule</label>
+        <select id="ruleSelect">
+          <option value="next_greater">Next Greater Element</option>
+          <option value="next_smaller">Next Smaller Element</option>
+          <option value="prev_greater">Previous Greater Element</option>
+          <option value="prev_smaller">Previous Smaller Element</option>
+          <option value="next_greater_equal">Next Greater or Equal</option>
+          <option value="next_smaller_equal">Next Smaller or Equal</option>
+        </select>
+      </div>
+
+      <div class="form-row">
+        <label>Array Mode</label>
+        <select id="modeSelect">
+          <option value="linear">Linear</option>
+          <option value="circular">Circular (wraps around)</option>
+        </select>
+      </div>
+
+      <div class="form-row">
+        <label>Stack stores</label>
+        <select id="stackStoresSelect">
+          <option value="index">Indices (standard)</option>
+          <option value="value">Values directly</option>
+        </select>
+      </div>
+
+      <div id="errMsg" class="msg error"></div>
+      <div id="okMsg"  class="msg success"></div>
+
+      <div class="btn-row">
+        <button class="btn-primary" onclick="runAlgorithm()">▶ Run</button>
+        <button class="btn-secondary" onclick="resetAll()">⟳ Reset</button>
+      </div>
+
+      <hr>
+
+      <!-- ── Import / Export ── -->
+      <div class="panel-title" style="margin-bottom:12px">Config JSON</div>
+
+      <!--
+        STATE MANAGEMENT:
+        The app serialises its full configuration into a plain JSON object:
+          {
+            "array":        [3,1,4,1,5,9,2,6],   // parsed numeric array
+            "rule":         "next_greater",        // dropdown value
+            "mode":         "linear",              // linear | circular
+            "stackStores":  "index",               // index | value
+            "exportedAt":   "2025-…"               // ISO timestamp
+          }
+        Export → JSON.stringify → Blob → <a download>
+        Import → FileReader → JSON.parse → populate form fields
+      -->
+
+      <div class="btn-row">
+        <button class="btn-success" onclick="exportConfig()">↓ Export JSON</button>
+        <button class="btn-secondary" onclick="document.getElementById('fileInput').click()">↑ Import JSON</button>
+        <input type="file" id="fileInput" accept=".json,application/json" onchange="importConfig(event)">
+      </div>
+      <div id="ioMsg" class="msg"></div>
+    </div>
+
+    <!-- ── RIGHT: Array + Stack live view ── -->
+    <div class="panel">
+      <div class="panel-title">Array State</div>
+      <div class="array-display" id="arrayDisplay"></div>
+
+      <hr>
+
+      <div class="panel-title">Stack State</div>
+      <div class="stack-area" id="stackDisplay">
+        <span class="stack-empty">Run the algorithm to see the stack.</span>
+      </div>
+      <div class="stack-label" style="font-family:var(--mono);font-size:10px;color:var(--text-dim);margin-top:6px;">
+        ← bottom &nbsp;&nbsp;&nbsp; top →
+      </div>
+
+      <div class="step-controls">
+        <button class="btn-secondary" onclick="stepBack()">◀ Prev</button>
+        <button class="btn-secondary" onclick="stepForward()">Next ▶</button>
+        <button class="btn-primary"   onclick="playAll()">⏵ Auto</button>
+        <span class="step-counter" id="stepCounter">—</span>
+      </div>
+    </div>
+
+    <!-- ── BOTTOM: Trace log ── -->
+    <div class="panel full-width">
+      <div class="panel-title">Visual Trace</div>
+      <div class="trace-log" id="traceLog">
+        <span style="color:var(--muted)">Step-by-step trace will appear here after running.</span>
+      </div>
+    </div>
+
+    <!-- ── BOTTOM: Results table ── -->
+    <div class="panel full-width">
+      <div class="panel-title">Result Table</div>
+      <div style="overflow-x:auto">
+        <table class="result-table" id="resultTable">
+          <thead><tr>
+            <th>Index</th><th>Value</th><th>Result</th>
+          </tr></thead>
+          <tbody id="resultBody">
+            <tr><td colspan="3" style="color:var(--muted)">No results yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div><!-- /.layout -->
+</div><!-- /.container -->
+
+<script>
+/* ══════════════════════════════════════════════════════════════════════
+   STATE
+   steps[]      – snapshot of {stack, activeIdx, poppedFor, resultSoFar}
+                  at every algorithmic event (push / pop / done)
+   currentStep  – pointer into steps[]
+   results[]    – final NGE/NSE/… answer per index
+   playTimer    – setInterval handle for auto-play
+══════════════════════════════════════════════════════════════════════ */
+let steps       = [];
+let currentStep = -1;
+let results     = [];
+let playTimer   = null;
+let traceLines  = [];   // plain-text log entries
+
+/* ── Helpers ── */
+function parseArray(raw) {
+  const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+  const nums  = parts.map(Number);
+  if (nums.some(isNaN)) return null;
+  return nums;
+}
+
+function showMsg(id, text, type) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = `msg ${type} show`;
+  setTimeout(() => el.className = `msg ${type}`, 3200);
+}
+
+/* ── Comparison function factory ── */
+function makeCompare(rule) {
+  // Returns true when "candidate" satisfies the rule relative to "current"
+  // e.g. for Next Greater: candidate > current
+  const map = {
+    next_greater:       (cand, cur) => cand > cur,
+    next_smaller:       (cand, cur) => cand < cur,
+    prev_greater:       (cand, cur) => cand > cur,
+    prev_smaller:       (cand, cur) => cand < cur,
+    next_greater_equal: (cand, cur) => cand >= cur,
+    next_smaller_equal: (cand, cur) => cand <= cur,
+  };
+  return map[rule] || map.next_greater;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   ALGORITHM  –  Monotonic Stack with step recording
+════════════════════════════════════════════════════════════════════ */
+function computeSteps(arr, rule, mode, stackStores) {
+  const n       = arr.length;
+  const cmp     = makeCompare(rule);
+  const res     = new Array(n).fill(null);   // null = "not yet found"
+  const stack   = [];   // stores indices (or values if stackStores==='value')
+  const stepsOut = [];
+  const traceOut = [];
+
+  const isPrev = rule.startsWith('prev');
+
+  /* Determine iteration range */
+  const iters = mode === 'circular' ? 2 * n : n;
+  const iterSeq = isPrev
+    ? Array.from({ length: iters }, (_, k) => (iters - 1 - k))   // right→left
+    : Array.from({ length: iters }, (_, k) => k);                  // left→right
+
+  function snap(activeIdx, event, extra) {
+    stepsOut.push({
+      stack: [...stack],
+      activeIdx,
+      res: [...res],
+      event,    // 'scan' | 'push' | 'pop' | 'done'
+      ...extra,
+    });
+  }
+
+  function getVal(idx) { return arr[(idx % n + n) % n]; }
+  function getKey(idx) { return stackStores === 'value' ? getVal(idx) : idx; }
+
+  for (const rawI of iterSeq) {
+    const i    = rawI % n;
+    const valI = arr[i];
+
+    traceOut.push({ type: 'scan', i, val: valI });
+    snap(i, 'scan', { msg: `Scan index ${i} (val=${valI})` });
+
+    /* Pop while top of stack satisfies the comparison */
+    while (stack.length > 0) {
+      const topRaw = stack[stack.length - 1];
+      const topIdx = topRaw % n;
+      const topVal = arr[topIdx];
+
+      if (cmp(valI, topVal)) {
+        // Current element is the answer for the element at the top
+        stack.pop();
+        if (res[topIdx] === null) {
+          res[topIdx] = valI;
+          traceOut.push({ type: 'pop', topIdx, topVal, ans: valI, i });
+          snap(i, 'pop', { poppedIdx: topIdx, msg: `Pop idx ${topIdx} (val=${topVal}) → answer is ${valI}` });
+        }
+      } else {
+        break;
+      }
+    }
+
+    /* Push current element (only push in first pass for circular) */
+    if (mode === 'linear' || rawI < n) {
+      stack.push(rawI);
+      traceOut.push({ type: 'push', i, val: valI });
+      snap(i, 'push', { msg: `Push idx ${i} (val=${valI})` });
+    }
+  }
+
+  /* Remaining elements in stack have no answer */
+  while (stack.length > 0) {
+    const topRaw = stack.pop();
+    const topIdx = topRaw % n;
+    if (res[topIdx] === null) res[topIdx] = -1;   // sentinel for "none"
+    snap(topIdx, 'done', { msg: `No answer for idx ${topIdx}` });
+    traceOut.push({ type: 'done', topIdx });
+  }
+
+  return { stepsOut, traceOut, res };
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   RUN  – entry point
+════════════════════════════════════════════════════════════════════ */
+function runAlgorithm() {
+  stopPlay();
+  const raw  = document.getElementById('arrayInput').value;
+  const arr  = parseArray(raw);
+  if (!arr || arr.length === 0) {
+    showMsg('errMsg', 'Invalid input – enter comma-separated numbers.', 'error');
+    return;
+  }
+  if (arr.length > 50) {
+    showMsg('errMsg', 'Array too large – max 50 elements for clarity.', 'error');
+    return;
+  }
+
+  const rule        = document.getElementById('ruleSelect').value;
+  const mode        = document.getElementById('modeSelect').value;
+  const stackStores = document.getElementById('stackStoresSelect').value;
+
+  const { stepsOut, traceOut, res } = computeSteps(arr, rule, mode, stackStores);
+  steps       = stepsOut;
+  results     = res;
+  traceLines  = traceOut;
+  currentStep = -1;
+
+  renderArrayDisplay(arr, [], -1, res);
+  renderTraceLog(arr, traceOut);
+  renderResultTable(arr, res);
+
+  // Go to step 0 automatically
+  currentStep = 0;
+  renderStep(arr, steps[0]);
+  updateStepCounter();
+}
+
+/* ── Render array cells ── */
+function renderArrayDisplay(arr, stackIndices, activeIdx, res) {
+  const el = document.getElementById('arrayDisplay');
+  el.innerHTML = '';
+  arr.forEach((v, i) => {
+    const cell = document.createElement('div');
+    cell.className = 'arr-cell';
+
+    const badge = document.createElement('div');
+    badge.className = 'nge-badge';
+    if (res && res[i] !== null) {
+      if (res[i] === -1) { badge.textContent = '—'; badge.classList.add('none'); }
+      else               { badge.textContent = '→' + res[i]; }
+    } else {
+      badge.style.visibility = 'hidden'; badge.textContent = '·';
+    }
+
+    const box = document.createElement('div');
+    box.className = 'arr-val';
+    if (i === activeIdx) box.classList.add('active');
+    else if (stackIndices.includes(i)) box.classList.add('in-stack');
+    else if (res && res[i] !== null)   box.classList.add('resolved');
+    box.textContent = v;
+
+    const idx = document.createElement('div');
+    idx.className = 'arr-idx';
+    idx.textContent = i;
+
+    cell.append(badge, box, idx);
+    el.append(cell);
+  });
+}
+
+/* ── Render stack ── */
+function renderStackDisplay(stack, arr) {
+  const el = document.getElementById('stackDisplay');
+  el.innerHTML = '';
+  if (!stack || stack.length === 0) {
+    el.innerHTML = '<span class="stack-empty">Stack is empty</span>';
+    return;
+  }
+  stack.forEach((rawIdx, pos) => {
+    const actualIdx = rawIdx % arr.length;
+    const slot  = document.createElement('div');
+    slot.className = 'stack-slot';
+
+    const posEl = document.createElement('div');
+    posEl.className = 'stack-pos';
+    posEl.textContent = pos;
+
+    const blk = document.createElement('div');
+    blk.className = 'stack-block';
+    blk.textContent = arr[actualIdx];
+
+    const lbl = document.createElement('div');
+    lbl.className = 'stack-label';
+    lbl.textContent = `[${actualIdx}]`;
+
+    slot.append(posEl, blk, lbl);
+    el.append(slot);
+  });
+}
+
+/* ── Render trace log ── */
+function renderTraceLog(arr, traceOut) {
+  const el = document.getElementById('traceLog');
+  el.innerHTML = '';
+  traceOut.forEach((t, idx) => {
+    const div = document.createElement('div');
+    div.className = 'step';
+    const num = document.createElement('span');
+    num.className = 'step-num';
+    num.textContent = (idx + 1) + '.';
+
+    const msg = document.createElement('span');
+    if (t.type === 'scan') {
+      msg.className = 'step-scan';
+      msg.textContent = `→ Scan  index ${t.i}  (value = ${t.val})`;
+    } else if (t.type === 'push') {
+      msg.className = 'step-push';
+      msg.textContent = `  PUSH  index ${t.i}  (value = ${t.val})  onto stack`;
+    } else if (t.type === 'pop') {
+      msg.className = 'step-pop';
+      msg.textContent = `  POP   index ${t.topIdx} (value = ${t.topVal})  → answer = ${t.ans}`;
+    } else {
+      msg.className = 'step-done';
+      msg.textContent = `  END   index ${t.topIdx}  has no answer (-1)`;
+    }
+    div.append(num, msg);
+    el.append(div);
+  });
+}
+
+/* ── Render result table ── */
+function renderResultTable(arr, res) {
+  const tbody = document.getElementById('resultBody');
+  tbody.innerHTML = '';
+  arr.forEach((v, i) => {
+    const tr = document.createElement('tr');
+    const ans = res[i];
+    tr.innerHTML = `
+      <td>${i}</td>
+      <td>${v}</td>
+      <td class="${ans === -1 ? 'val-none' : 'val-found'}">${ans === -1 ? 'None (-1)' : ans}</td>`;
+    tbody.append(tr);
+  });
+}
+
+/* ── Render a specific step snapshot ── */
+function renderStep(arr, step) {
+  if (!step) return;
+  const stackIdxs = step.stack.map(rawI => rawI % arr.length);
+  renderArrayDisplay(arr, stackIdxs, step.activeIdx, step.res);
+  renderStackDisplay(step.stack, arr);
+}
+
+/* ── Step controls ── */
+function getArr() { return parseArray(document.getElementById('arrayInput').value) || []; }
+
+function stepForward() {
+  if (steps.length === 0) return;
+  if (currentStep < steps.length - 1) currentStep++;
+  renderStep(getArr(), steps[currentStep]);
+  updateStepCounter();
+}
+function stepBack() {
+  if (steps.length === 0) return;
+  if (currentStep > 0) currentStep--;
+  renderStep(getArr(), steps[currentStep]);
+  updateStepCounter();
+}
+function updateStepCounter() {
+  document.getElementById('stepCounter').textContent =
+    steps.length ? `Step ${currentStep + 1} / ${steps.length}` : '—';
+}
+function playAll() {
+  stopPlay();
+  if (steps.length === 0) return;
+  currentStep = 0;
+  renderStep(getArr(), steps[0]);
+  updateStepCounter();
+  playTimer = setInterval(() => {
+    if (currentStep >= steps.length - 1) { stopPlay(); return; }
+    currentStep++;
+    renderStep(getArr(), steps[currentStep]);
+    updateStepCounter();
+  }, 600);
+}
+function stopPlay() { if (playTimer) { clearInterval(playTimer); playTimer = null; } }
+function resetAll() {
+  stopPlay();
+  steps = []; currentStep = -1; results = []; traceLines = [];
+  document.getElementById('arrayDisplay').innerHTML = '';
+  document.getElementById('stackDisplay').innerHTML = '<span class="stack-empty">Run the algorithm to see the stack.</span>';
+  document.getElementById('traceLog').innerHTML = '<span style="color:var(--muted)">Step-by-step trace will appear here after running.</span>';
+  document.getElementById('resultBody').innerHTML = '<tr><td colspan="3" style="color:var(--muted)">No results yet.</td></tr>';
+  document.getElementById('stepCounter').textContent = '—';
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   CONFIG JSON  –  Export & Import
+   ─────────────────────────────────────────────────────────────────
+   Schema:
+   {
+     "array":       [3,1,4,1,5,9,2,6],  // numeric array
+     "rule":        "next_greater",      // rule dropdown key
+     "mode":        "linear",            // "linear" | "circular"
+     "stackStores": "index",             // "index" | "value"
+     "exportedAt":  "2025-06-01T12:00Z" // ISO timestamp for traceability
+   }
+════════════════════════════════════════════════════════════════════ */
+function buildConfig() {
+  const arr = parseArray(document.getElementById('arrayInput').value);
+  return {
+    array:       arr || [],
+    rule:        document.getElementById('ruleSelect').value,
+    mode:        document.getElementById('modeSelect').value,
+    stackStores: document.getElementById('stackStoresSelect').value,
+    exportedAt:  new Date().toISOString(),
+  };
+}
+
+function applyConfig(cfg) {
+  // Validate required keys
+  const required = ['array','rule','mode','stackStores'];
+  for (const k of required) {
+    if (!(k in cfg)) throw new Error(`Missing key: "${k}"`);
+  }
+  if (!Array.isArray(cfg.array) || cfg.array.some(isNaN))
+    throw new Error('"array" must be an array of numbers.');
+
+  document.getElementById('arrayInput').value    = cfg.array.join(', ');
+  document.getElementById('ruleSelect').value    = cfg.rule;
+  document.getElementById('modeSelect').value    = cfg.mode;
+  document.getElementById('stackStoresSelect').value = cfg.stackStores;
+}
+
+function exportConfig() {
+  const cfg  = buildConfig();
+  const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url; a.download = 'monotonic-stack-config.json';
+  a.click();
+  URL.revokeObjectURL(url);
+  showMsg('ioMsg', '✓ Config exported.', 'success');
+}
+
+function importConfig(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const cfg = JSON.parse(e.target.result);
+      applyConfig(cfg);
+      showMsg('ioMsg', `✓ Config imported (exported at ${cfg.exportedAt || 'unknown'}).`, 'success');
+      runAlgorithm(); // auto-run with new settings
+    } catch (err) {
+      showMsg('ioMsg', `✗ Import failed: ${err.message}`, 'error');
+    }
+    // Reset file input so the same file can be re-imported
+    event.target.value = '';
+  };
+  reader.readAsText(file);
+}
+
+/* ── Initial render ── */
+(function init() {
+  // Show array cells on load so the UI isn't blank
+  const arr = parseArray(document.getElementById('arrayInput').value);
+  if (arr) renderArrayDisplay(arr, [], -1, null);
+})();
+</script>
+</body>
+</html>
